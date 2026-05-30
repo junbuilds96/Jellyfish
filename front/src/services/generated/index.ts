@@ -26,6 +26,7 @@ export type { ApiResponse_list_ShotCharacterLinkRead__ } from './models/ApiRespo
 export type { ApiResponse_list_ShotExtractedCandidateRead__ } from './models/ApiResponse_list_ShotExtractedCandidateRead__';
 export type { ApiResponse_list_ShotExtractedDialogueCandidateRead__ } from './models/ApiResponse_list_ShotExtractedDialogueCandidateRead__';
 export type { ApiResponse_list_ShotRuntimeSummaryRead__ } from './models/ApiResponse_list_ShotRuntimeSummaryRead__';
+export type { ApiResponse_list_VideoAttemptRead__ } from './models/ApiResponse_list_VideoAttemptRead__';
 export type { ApiResponse_ModelRead_ } from './models/ApiResponse_ModelRead_';
 export type { ApiResponse_ModelSettingsRead_ } from './models/ApiResponse_ModelSettingsRead_';
 export type { ApiResponse_NoneType_ } from './models/ApiResponse_NoneType_';
@@ -77,6 +78,8 @@ export type { ApiResponse_TaskLinkAdoptRead_ } from './models/ApiResponse_TaskLi
 export type { ApiResponse_TaskResultRead_ } from './models/ApiResponse_TaskResultRead_';
 export type { ApiResponse_TaskStatusRead_ } from './models/ApiResponse_TaskStatusRead_';
 export type { ApiResponse_VariantAnalysisResult_ } from './models/ApiResponse_VariantAnalysisResult_';
+export type { ApiResponse_VideoAttemptRead_ } from './models/ApiResponse_VideoAttemptRead_';
+export type { ApiResponse_VideoAttemptsCreated_ } from './models/ApiResponse_VideoAttemptsCreated_';
 export type { ApiResponse_VideoGenerationOptionsRead_ } from './models/ApiResponse_VideoGenerationOptionsRead_';
 export type { ApiResponse_VideoPromptPreviewResponse_ } from './models/ApiResponse_VideoPromptPreviewResponse_';
 export type { AsyncTaskCreateRead } from './models/AsyncTaskCreateRead';
@@ -244,6 +247,10 @@ export type { VariantAnalysisRequest } from './models/VariantAnalysisRequest';
 export type { VariantAnalysisResult } from './models/VariantAnalysisResult';
 export type { VariantSuggestion } from './models/VariantSuggestion';
 export type { VFXType } from './models/VFXType';
+export type { VideoAttemptDecisionRequest } from './models/VideoAttemptDecisionRequest';
+export type { VideoAttemptRead } from './models/VideoAttemptRead';
+export type { VideoAttemptsCreated } from './models/VideoAttemptsCreated';
+export type { VideoAttemptsTaskRequest } from './models/VideoAttemptsTaskRequest';
 export type { VideoGenerationOptionsRead } from './models/VideoGenerationOptionsRead';
 export type { VideoGenerationTaskRequest } from './models/VideoGenerationTaskRequest';
 export type { VideoPromptPreviewResponse } from './models/VideoPromptPreviewResponse';

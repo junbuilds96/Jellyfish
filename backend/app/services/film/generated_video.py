@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -15,7 +17,8 @@ from app.core.contracts.provider import ProviderConfig
 from app.core.contracts.video_generation import VideoGenerationInput, VideoGenerationResult
 from app.core.tasks import VideoGenerationTask
 from app.models.llm import Model, ModelCategoryKey, ModelSettings
-from app.models.task_links import GenerationTaskLink
+from app.models.task import GenerationTask
+from app.models.task_links import GenerationTaskLink, GenerationTaskLinkStatus
 from app.models.studio import FileItem, Shot, ShotDetail, ShotFrameType
 from app.models.types import FileUsageKind
 from app.services.common import entity_not_found
@@ -32,6 +35,10 @@ from app.services.studio.shot_status import recompute_shot_status
 from app.services.worker.async_task_support import cancel_if_requested_async
 from app.services.worker.task_logging import log_task_event, log_task_failure
 from app.utils.files import create_file_from_url_or_b64
+
+VIDEO_RELATION_TYPE = "video"
+VIDEO_ATTEMPT_RELATION_TYPE = "video_attempt"
+
 
 async def validate_shot_and_duration(db: AsyncSession, shot_id: str) -> ShotDetail:
     shot = await db.get(Shot, shot_id)
@@ -204,6 +211,57 @@ async def persist_generated_video_to_shot(
     provider: str,
     api_key: str,
 ) -> FileItem:
+    """兼容旧视频任务：保存生成视频并立即写回镜头当前视频。"""
+    return await persist_generated_video_for_task_link(
+        session,
+        task_id=task_id,
+        shot_id=shot_id,
+        result=result,
+        provider=provider,
+        api_key=api_key,
+        relation_type=VIDEO_RELATION_TYPE,
+        auto_apply_selected=True,
+    )
+
+
+async def apply_video_file_to_shot(
+    session: AsyncSession,
+    *,
+    shot_id: str,
+    file_id: str,
+) -> None:
+    """将已选视频文件设为镜头当前视频，并同步文件使用关系。"""
+    shot = await session.get(Shot, shot_id)
+    if shot is None:
+        raise HTTPException(status_code=404, detail=entity_not_found("Shot"))
+
+    shot.generated_video_file_id = file_id
+    await sync_usage_from_shot_context(
+        session,
+        file_id=file_id,
+        shot_id=shot_id,
+        usage_kind=FileUsageKind.generated_video,
+        source_ref=f"shot:{shot_id}:generated_video",
+    )
+
+
+async def persist_generated_video_for_task_link(
+    session: AsyncSession,
+    *,
+    task_id: str,
+    shot_id: str,
+    result: VideoGenerationResult,
+    provider: str,
+    api_key: str,
+    relation_type: str | None = None,
+    auto_apply_selected: bool = False,
+) -> FileItem:
+    """保存视频任务产物，并按任务关联类型决定是否写回镜头。
+
+    普通 `video` 任务保持旧行为：完成后直接成为镜头当前视频。
+    `video_attempt` 任务只把文件挂到 GenerationTaskLink，除非调用方显式
+    设置 `auto_apply_selected`，否则等待工作台选择。
+    """
     url = (result.url or "").strip()
     if not url:
         raise RuntimeError("Video generation result has no download url")
@@ -226,28 +284,141 @@ async def persist_generated_video_to_shot(
         .where(
             GenerationTaskLink.task_id == task_id,
             GenerationTaskLink.resource_type == "video",
-            GenerationTaskLink.relation_type == "video",
+            GenerationTaskLink.relation_type.in_([VIDEO_RELATION_TYPE, VIDEO_ATTEMPT_RELATION_TYPE]),
             GenerationTaskLink.relation_entity_id == shot_id,
         )
-        .limit(1)
     )
+    if relation_type:
+        link_stmt = link_stmt.where(GenerationTaskLink.relation_type == relation_type)
+    link_stmt = link_stmt.limit(1)
     link_row = (await session.execute(link_stmt)).scalars().first()
     if link_row is not None:
         link_row.file_id = file_obj.id
 
-    shot = await session.get(Shot, shot_id)
-    if shot is not None:
-        shot.generated_video_file_id = file_obj.id
-
-    await sync_usage_from_shot_context(
-        session,
-        file_id=file_obj.id,
-        shot_id=shot_id,
-        usage_kind=FileUsageKind.generated_video,
-        source_ref=f"shot:{shot_id}:generated_video",
+    effective_relation_type = relation_type or (link_row.relation_type if link_row is not None else VIDEO_RELATION_TYPE)
+    should_apply = effective_relation_type == VIDEO_RELATION_TYPE or (
+        effective_relation_type == VIDEO_ATTEMPT_RELATION_TYPE and auto_apply_selected
     )
+    if should_apply:
+        await apply_video_file_to_shot(session, shot_id=shot_id, file_id=file_obj.id)
 
     return file_obj
+
+
+def _datetime_ts(value: datetime | None) -> float | None:
+    """把数据库 datetime 转为 API 友好的秒级时间戳。"""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.timestamp()
+
+
+def _run_args_from_task(task: GenerationTask) -> dict[str, Any]:
+    """从任务 payload 中提取 run_args，兼容缺失或非 dict 的历史数据。"""
+    payload = task.payload or {}
+    run_args = payload.get("run_args") if isinstance(payload, dict) else {}
+    return dict(run_args) if isinstance(run_args, dict) else {}
+
+
+def _attempt_index_from_run_args(run_args: dict[str, Any]) -> int | None:
+    """读取尝试序号；异常值保持为空，避免影响列表接口。"""
+    value = run_args.get("attempt_index")
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _video_attempt_read_dict(link: GenerationTaskLink, task: GenerationTask) -> dict[str, Any]:
+    """组装视频尝试工作台的轻量返回结构。"""
+    run_args = _run_args_from_task(task)
+    return {
+        "task_id": task.id,
+        "status": task.status,
+        "progress": int(task.progress or 0),
+        "error": task.error or "",
+        "result": task.result,
+        "created_at_ts": _datetime_ts(task.created_at),
+        "updated_at_ts": _datetime_ts(task.updated_at),
+        "started_at_ts": _datetime_ts(task.started_at),
+        "finished_at_ts": _datetime_ts(task.finished_at),
+        "file_id": link.file_id,
+        "link_status": link.status,
+        "attempt_index": _attempt_index_from_run_args(run_args),
+        "attempt_count": run_args.get("attempt_count"),
+        "auto_apply_selected": bool(run_args.get("auto_apply_selected")),
+    }
+
+
+async def list_video_attempts(session: AsyncSession, *, shot_id: str) -> list[dict[str, Any]]:
+    """列出某镜头下所有视频尝试任务及其选择状态。"""
+    stmt = (
+        select(GenerationTaskLink, GenerationTask)
+        .join(GenerationTask, GenerationTask.id == GenerationTaskLink.task_id)
+        .where(
+            GenerationTaskLink.resource_type == "video",
+            GenerationTaskLink.relation_type == VIDEO_ATTEMPT_RELATION_TYPE,
+            GenerationTaskLink.relation_entity_id == shot_id,
+        )
+        .order_by(GenerationTask.created_at.asc(), GenerationTask.id.asc())
+    )
+    rows = (await session.execute(stmt)).all()
+    items = [_video_attempt_read_dict(link, task) for link, task in rows]
+    return sorted(items, key=lambda item: (item["attempt_index"] is None, item["attempt_index"] or 0, item["task_id"]))
+
+
+async def apply_video_attempt_decision(
+    session: AsyncSession,
+    *,
+    task_id: str,
+    status: str,
+    reject_reason: str | None = None,
+) -> dict[str, Any]:
+    """处理视频尝试的采用/拒绝决策，并在采用时写回镜头当前视频。"""
+    stmt = (
+        select(GenerationTaskLink, GenerationTask)
+        .join(GenerationTask, GenerationTask.id == GenerationTaskLink.task_id)
+        .where(
+            GenerationTaskLink.task_id == task_id,
+            GenerationTaskLink.resource_type == "video",
+            GenerationTaskLink.relation_type == VIDEO_ATTEMPT_RELATION_TYPE,
+        )
+        .limit(1)
+    )
+    row = (await session.execute(stmt)).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail=entity_not_found("VideoAttempt"))
+
+    link, task = row
+    shot_id = str(link.relation_entity_id or "")
+    if status == GenerationTaskLinkStatus.accepted.value:
+        if not link.file_id:
+            raise HTTPException(status_code=400, detail="Video attempt has no generated file yet")
+        link.status = GenerationTaskLinkStatus.accepted
+        sibling_stmt = select(GenerationTaskLink).where(
+            GenerationTaskLink.resource_type == "video",
+            GenerationTaskLink.relation_type == VIDEO_ATTEMPT_RELATION_TYPE,
+            GenerationTaskLink.relation_entity_id == shot_id,
+            GenerationTaskLink.task_id != task_id,
+        )
+        siblings = (await session.execute(sibling_stmt)).scalars().all()
+        for sibling in siblings:
+            sibling.status = GenerationTaskLinkStatus.rejected
+        await apply_video_file_to_shot(session, shot_id=shot_id, file_id=link.file_id)
+        await recompute_shot_status(session, shot_id=shot_id)
+    elif status == GenerationTaskLinkStatus.rejected.value:
+        link.status = GenerationTaskLinkStatus.rejected
+        reason = (reject_reason or "").strip()
+        if reason:
+            result_payload = dict(task.result or {})
+            result_payload["reject_reason"] = reason
+            task.result = result_payload
+    else:
+        raise HTTPException(status_code=400, detail="status must be accepted or rejected")
+
+    await session.flush()
+    return _video_attempt_read_dict(link, task)
 
 
 async def run_video_generation_task(
@@ -295,13 +466,15 @@ async def run_video_generation_task(
             if not shot_id:
                 raise RuntimeError("run_args missing shot_id for video persistence")
 
-            file_obj = await persist_generated_video_to_shot(
+            file_obj = await persist_generated_video_for_task_link(
                 session,
                 task_id=task_id,
                 shot_id=shot_id,
                 result=result,
                 provider=provider,
                 api_key=api_key,
+                relation_type=str(run_args.get("relation_type") or VIDEO_RELATION_TYPE),
+                auto_apply_selected=bool(run_args.get("auto_apply_selected")),
             )
 
             result_payload = result.model_dump()

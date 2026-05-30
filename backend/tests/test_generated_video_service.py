@@ -3,16 +3,23 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import select
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.db import Base
+from app.core.contracts.video_generation import VideoGenerationResult
+from app.core.task_manager import SqlAlchemyTaskStore
+from app.core.task_manager.types import DeliveryMode
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider, ProviderStatus
 from app.models.studio import (
     CameraAngle,
     CameraMovement,
     CameraShotType,
     Chapter,
+    FileItem,
+    FileType,
+    FileUsage,
     Project,
     ProjectStyle,
     ProjectVisualStyle,
@@ -22,8 +29,12 @@ from app.models.studio import (
     ShotFrameType,
     VFXType,
 )
+from app.models.task_links import GenerationTaskLink, GenerationTaskLinkStatus
 from app.services.film.generated_video import (
+    VIDEO_ATTEMPT_RELATION_TYPE,
+    apply_video_attempt_decision,
     build_run_args,
+    persist_generated_video_for_task_link,
     preview_prompt_and_images,
     resolve_default_video_model,
     validate_images_count,
@@ -562,4 +573,131 @@ async def test_build_run_args_accepts_supported_ratio_without_size(monkeypatch: 
         )
 
         assert run_args["input"]["ratio"] == "9:16"
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_persist_video_attempt_links_file_without_auto_apply(monkeypatch: pytest.MonkeyPatch) -> None:
+    db, engine = await _build_session()
+    async with db:
+        await _seed_shot_graph(db)
+        store = SqlAlchemyTaskStore(db)
+        task = await store.create(
+            payload={
+                "task_kind": "video_generation",
+                "run_args": {
+                    "shot_id": "s1",
+                    "relation_type": VIDEO_ATTEMPT_RELATION_TYPE,
+                    "attempt_index": 1,
+                    "attempt_count": 2,
+                    "auto_apply_selected": False,
+                },
+            },
+            mode=DeliveryMode.async_polling,
+            task_kind="video_generation",
+        )
+        db.add(
+            GenerationTaskLink(
+                task_id=task.id,
+                resource_type="video",
+                relation_type=VIDEO_ATTEMPT_RELATION_TYPE,
+                relation_entity_id="s1",
+            )
+        )
+        await db.commit()
+
+        async def _fake_create_file_from_url_or_b64(*_args, **_kwargs) -> FileItem:
+            return FileItem(id="video-file-1", type=FileType.video, name="attempt-1", storage_key="videos/1.mp4")
+
+        monkeypatch.setattr(
+            "app.services.film.generated_video.create_file_from_url_or_b64",
+            _fake_create_file_from_url_or_b64,
+        )
+
+        await persist_generated_video_for_task_link(
+            db,
+            task_id=task.id,
+            shot_id="s1",
+            result=VideoGenerationResult(url="https://example.test/video.mp4"),
+            provider="openai",
+            api_key="key",
+            relation_type=VIDEO_ATTEMPT_RELATION_TYPE,
+            auto_apply_selected=False,
+        )
+        await db.flush()
+
+        link = (
+            await db.execute(
+                select(GenerationTaskLink).where(GenerationTaskLink.task_id == task.id)
+            )
+        ).scalars().one()
+        shot = await db.get(Shot, "s1")
+        assert link.file_id == "video-file-1"
+        assert shot is not None
+        assert shot.generated_video_file_id is None
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_apply_video_attempt_decision_accepts_selected_and_rejects_siblings() -> None:
+    db, engine = await _build_session()
+    async with db:
+        await _seed_shot_graph(db)
+        db.add_all(
+            [
+                FileItem(id="video-file-1", type=FileType.video, name="attempt-1", storage_key="videos/1.mp4"),
+                FileItem(id="video-file-2", type=FileType.video, name="attempt-2", storage_key="videos/2.mp4"),
+            ]
+        )
+        store = SqlAlchemyTaskStore(db)
+        task_1 = await store.create(
+            payload={"task_kind": "video_generation", "run_args": {"shot_id": "s1", "attempt_index": 1}},
+            mode=DeliveryMode.async_polling,
+            task_kind="video_generation",
+        )
+        task_2 = await store.create(
+            payload={"task_kind": "video_generation", "run_args": {"shot_id": "s1", "attempt_index": 2}},
+            mode=DeliveryMode.async_polling,
+            task_kind="video_generation",
+        )
+        db.add_all(
+            [
+                GenerationTaskLink(
+                    task_id=task_1.id,
+                    resource_type="video",
+                    relation_type=VIDEO_ATTEMPT_RELATION_TYPE,
+                    relation_entity_id="s1",
+                    file_id="video-file-1",
+                ),
+                GenerationTaskLink(
+                    task_id=task_2.id,
+                    resource_type="video",
+                    relation_type=VIDEO_ATTEMPT_RELATION_TYPE,
+                    relation_entity_id="s1",
+                    file_id="video-file-2",
+                ),
+            ]
+        )
+        await db.commit()
+
+        item = await apply_video_attempt_decision(db, task_id=task_2.id, status="accepted")
+        await db.flush()
+
+        shot = await db.get(Shot, "s1")
+        links = (
+            await db.execute(
+                select(GenerationTaskLink).where(
+                    GenerationTaskLink.relation_type == VIDEO_ATTEMPT_RELATION_TYPE
+                )
+            )
+        ).scalars().all()
+        usages = (await db.execute(select(FileUsage))).scalars().all()
+        status_by_task = {link.task_id: link.status for link in links}
+        assert item["link_status"] == GenerationTaskLinkStatus.accepted
+        assert shot is not None
+        assert shot.generated_video_file_id == "video-file-2"
+        assert status_by_task[task_2.id] == GenerationTaskLinkStatus.accepted
+        assert status_by_task[task_1.id] == GenerationTaskLinkStatus.rejected
+        assert len(usages) == 1
+        assert usages[0].file_id == "video-file-2"
     await engine.dispose()

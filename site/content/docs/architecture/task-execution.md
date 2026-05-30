@@ -71,6 +71,35 @@ weight: 7
 - 当前页面关联对象的高亮上下文
 - 任务标题、来源、跳转等即时 UI 元信息
 
+## 视频尝试任务
+
+视频生成当前有两类 `GenerationTaskLink` 关联语义：
+
+- `relation_type = video`
+  - 保持单次视频生成的兼容行为
+  - 任务完成后，生成文件会写入 `GenerationTaskLink.file_id`
+  - 同时自动写回 `Shot.generated_video_file_id`
+- `relation_type = video_attempt`
+  - 表示同一镜头下的候选视频尝试
+  - 任务完成后，只写入对应 `GenerationTaskLink.file_id`
+  - 默认不覆盖 `Shot.generated_video_file_id`
+  - 采用某次尝试后，后端将该 link 标记为 `accepted`，同镜头其他视频尝试标记为 `rejected`，并把已采用文件写回 `Shot.generated_video_file_id`
+
+视频尝试任务的批量创建参数会写入 `GenerationTask.payload.run_args`：
+
+- `attempt_index`
+- `attempt_count`
+- `auto_apply_selected`
+
+当前工作台读取尝试列表时，以 `GenerationTask` 表达运行时状态，以 `GenerationTaskLink.status` 表达采用状态，以 `Shot.generated_video_file_id` 表达最终选中的镜头视频。
+
+前端当前在 `ChapterShotEditPage` 提供单镜头“视频抽卡工作台”：
+
+- 通过 `FilmService.createVideoAttemptTasks...` 批量创建当前镜头的视频尝试
+- 通过 `FilmService.listVideoAttemptTasks...` 回读任务状态、进度、选择状态、`file_id` 与错误信息
+- 通过 `FilmService.decideVideoAttemptTask...` 采用或拒绝某次尝试
+- 采用动作要求尝试已有 `file_id`，采用成功后刷新镜头状态，使 `Shot.generated_video_file_id` 与后端选择结果保持一致
+
 ## 当前基础设施
 
 当前最小执行层方案为：

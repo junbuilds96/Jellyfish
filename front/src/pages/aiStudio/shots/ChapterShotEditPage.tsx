@@ -30,6 +30,7 @@ import { ChapterShotAssetConfirmation } from './components/ChapterShotAssetConfi
 import { ChapterShotBasicInfoSection } from './components/ChapterShotBasicInfoSection'
 import { ChapterShotDialogueConfirmation } from './components/ChapterShotDialogueConfirmation'
 import { ChapterShotPreparationGuide } from './components/ChapterShotPreparationGuide'
+import { ChapterShotVideoAttemptWorkbench } from './components/ChapterShotVideoAttemptWorkbench'
 import { useRelationTaskNotification } from '../components/taskNotificationHelpers'
 import { useTaskPageContext } from '../components/taskPageContext'
 import { createTaskSettledReloader } from '../components/taskResultHelpers'
@@ -62,6 +63,7 @@ type ShotAssetCreatedAndLinkedMessage = {
   assetId?: string | null
   assetName?: string
 }
+type EditorTabKey = 'basic' | 'confirm' | 'video_attempts'
 
 const DEFAULT_EXTRACTION_SUMMARY: ShotExtractionSummaryRead = {
   state: 'not_extracted',
@@ -238,11 +240,11 @@ export function ChapterShotEditPage() {
   const [dialogAddingKeys, setDialogAddingKeys] = useState<Record<string, boolean>>({})
   const [batchDialogAdding, setBatchDialogAdding] = useState(false)
   const [candidateActionIds, setCandidateActionIds] = useState<Record<number, boolean>>({})
-  const [editorTabKey, setEditorTabKey] = useState<'basic' | 'confirm'>('basic')
+  const [editorTabKey, setEditorTabKey] = useState<EditorTabKey>('basic')
   const [shotListFilter, setShotListFilter] = useState<ShotListFilter>('all')
   const dialogDebounceTimersRef = useRef<Map<number, number>>(new Map())
   const tabAutoInitShotIdRef = useRef<string | null>(null)
-  const editorTabMemoryRef = useRef<Record<string, 'basic' | 'confirm'>>({})
+  const editorTabMemoryRef = useRef<Record<string, EditorTabKey>>({})
 
   const shotsSorted = useMemo(
     () => [...shots].sort((a, b) => a.index - b.index),
@@ -1298,7 +1300,7 @@ export function ChapterShotEditPage() {
 
   const handleEditorTabChange = useCallback(
     (key: string) => {
-      const nextKey = key as 'basic' | 'confirm'
+      const nextKey = key as EditorTabKey
       setEditorTabKey(nextKey)
       if (shotId) {
         editorTabMemoryRef.current[shotId] = nextKey
@@ -1469,6 +1471,24 @@ export function ChapterShotEditPage() {
             onUpdateExtractedDialogText={updateExtractedDialogText}
           />
         </div>
+      ),
+    },
+    {
+      key: 'video_attempts',
+      label: (
+        <div className="flex items-center gap-2">
+          <span
+            className="inline-block h-2 w-2 rounded-full"
+            style={{ background: '#3b82f6' }}
+          />
+          <span>3 视频抽卡</span>
+        </div>
+      ),
+      children: (
+        <ChapterShotVideoAttemptWorkbench
+          shotId={shotId}
+          onShotRefresh={() => loadPreparationState({ silent: true })}
+        />
       ),
     },
   ] as const

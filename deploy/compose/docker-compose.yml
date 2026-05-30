@@ -1,6 +1,6 @@
 services:
   mysql:
-    image: mysql:9.0
+    image: mariadb:10.11
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
@@ -63,7 +63,7 @@ services:
     restart: "no"
 
   mysql-init-sql:
-    image: mysql:9.0
+    image: mariadb:10.11
     depends_on:
       mysql:
         condition: service_healthy

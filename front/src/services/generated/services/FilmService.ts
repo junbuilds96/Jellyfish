@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApiResponse_GenerationTaskLinkRead_ } from '../models/ApiResponse_GenerationTaskLinkRead_';
+import type { ApiResponse_list_VideoAttemptRead__ } from '../models/ApiResponse_list_VideoAttemptRead__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_GenerationTaskLinkRead__ } from '../models/ApiResponse_PaginatedData_GenerationTaskLinkRead__';
 import type { ApiResponse_PaginatedData_TaskListItemRead__ } from '../models/ApiResponse_PaginatedData_TaskListItemRead__';
@@ -11,6 +12,8 @@ import type { ApiResponse_TaskCreated_ } from '../models/ApiResponse_TaskCreated
 import type { ApiResponse_TaskLinkAdoptRead_ } from '../models/ApiResponse_TaskLinkAdoptRead_';
 import type { ApiResponse_TaskResultRead_ } from '../models/ApiResponse_TaskResultRead_';
 import type { ApiResponse_TaskStatusRead_ } from '../models/ApiResponse_TaskStatusRead_';
+import type { ApiResponse_VideoAttemptRead_ } from '../models/ApiResponse_VideoAttemptRead_';
+import type { ApiResponse_VideoAttemptsCreated_ } from '../models/ApiResponse_VideoAttemptsCreated_';
 import type { ApiResponse_VideoPromptPreviewResponse_ } from '../models/ApiResponse_VideoPromptPreviewResponse_';
 import type { GenerationTaskLinkCreate } from '../models/GenerationTaskLinkCreate';
 import type { GenerationTaskLinkUpdate } from '../models/GenerationTaskLinkUpdate';
@@ -18,6 +21,8 @@ import type { ShotFramePromptRequest } from '../models/ShotFramePromptRequest';
 import type { TaskCancelRequest } from '../models/TaskCancelRequest';
 import type { TaskLinkAdoptRequest } from '../models/TaskLinkAdoptRequest';
 import type { TaskStatus } from '../models/TaskStatus';
+import type { VideoAttemptDecisionRequest } from '../models/VideoAttemptDecisionRequest';
+import type { VideoAttemptsTaskRequest } from '../models/VideoAttemptsTaskRequest';
 import type { VideoGenerationTaskRequest } from '../models/VideoGenerationTaskRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -58,6 +63,75 @@ export class FilmService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/film/tasks/video',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 批量创建视频生成尝试
+     * 为同一镜头创建多个视频生成尝试任务，供工作台后续采用或拒绝。
+     * @returns ApiResponse_VideoAttemptsCreated_ Successful Response
+     * @throws ApiError
+     */
+    public static createVideoAttemptTasksApiV1FilmTasksVideoAttemptsPost({
+        requestBody,
+    }: {
+        requestBody: VideoAttemptsTaskRequest,
+    }): CancelablePromise<ApiResponse_VideoAttemptsCreated_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/film/tasks/video/attempts',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 列出镜头视频生成尝试
+     * 列出某个镜头的全部视频尝试任务及选择状态。
+     * @returns ApiResponse_list_VideoAttemptRead__ Successful Response
+     * @throws ApiError
+     */
+    public static listVideoAttemptTasksApiV1FilmTasksVideoAttemptsShotIdGet({
+        shotId,
+    }: {
+        shotId: string,
+    }): CancelablePromise<ApiResponse_list_VideoAttemptRead__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/film/tasks/video/attempts/{shot_id}',
+            path: {
+                'shot_id': shotId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 采用或拒绝视频生成尝试
+     * 更新视频尝试选择状态，采用时写回 Shot.generated_video_file_id。
+     * @returns ApiResponse_VideoAttemptRead_ Successful Response
+     * @throws ApiError
+     */
+    public static decideVideoAttemptTaskApiV1FilmTasksVideoAttemptsTaskIdDecisionPost({
+        taskId,
+        requestBody,
+    }: {
+        taskId: string,
+        requestBody: VideoAttemptDecisionRequest,
+    }): CancelablePromise<ApiResponse_VideoAttemptRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/film/tasks/video/attempts/{task_id}/decision',
+            path: {
+                'task_id': taskId,
+            },
             body: requestBody,
             mediaType: 'application/json',
             errors: {

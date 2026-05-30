@@ -1,7 +1,12 @@
 from app.services.film.generated_video import (
     REQUIRED_FRAMES_BY_MODE,
+    VIDEO_ATTEMPT_RELATION_TYPE,
+    VIDEO_RELATION_TYPE,
+    apply_video_attempt_decision,
     build_run_args,
+    list_video_attempts,
     load_provider_config_by_model,
+    persist_generated_video_for_task_link,
     persist_generated_video_to_shot,
     preview_prompt_and_images,
     resolve_default_video_model,
@@ -12,8 +17,13 @@ from app.services.film.generated_video import (
 
 __all__ = [
     "REQUIRED_FRAMES_BY_MODE",
+    "VIDEO_ATTEMPT_RELATION_TYPE",
+    "VIDEO_RELATION_TYPE",
+    "apply_video_attempt_decision",
     "build_run_args",
+    "list_video_attempts",
     "load_provider_config_by_model",
+    "persist_generated_video_for_task_link",
     "persist_generated_video_to_shot",
     "preview_prompt_and_images",
     "resolve_default_video_model",

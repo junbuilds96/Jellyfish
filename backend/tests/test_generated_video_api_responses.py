@@ -26,6 +26,17 @@ class _FakeTaskManager:
         return _FakeTaskRecord("video-task-1")
 
 
+class _FakeBatchTaskManager:
+    created_run_args: list[dict] = []
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        pass
+
+    async def create(self, *_args, **kwargs) -> _FakeTaskRecord:
+        self.__class__.created_run_args.append(kwargs["run_args"])
+        return _FakeTaskRecord(f"video-attempt-{len(self.created_run_args)}")
+
+
 class _FakeDB:
     def __init__(self) -> None:
         self.added: list[object] = []
@@ -166,6 +177,44 @@ def test_create_video_generation_task_returns_created_envelope(client: TestClien
     assert body["meta"] is None
     assert db.committed is True
     assert len(db.added) == 1
+
+
+def test_create_video_attempt_tasks_returns_created_envelope(client: TestClient, monkeypatch) -> None:
+    db = _FakeDB()
+    _FakeBatchTaskManager.created_run_args = []
+
+    async def _fake_build_run_args(*_args, **_kwargs):
+        return {"shot_id": "shot-1", "input": {"prompt": "最终视频提示词", "ratio": "9:16"}}
+
+    monkeypatch.setattr(route, "build_run_args", _fake_build_run_args)
+    monkeypatch.setattr(route, "TaskManager", _FakeBatchTaskManager)
+    monkeypatch.setattr(route, "enqueue_task_execution", lambda task_id: SimpleNamespace(id=f"celery-{task_id}"))
+    monkeypatch.setattr(route, "mark_shot_generating", _async_noop)
+    app.dependency_overrides[get_db] = _override_db(db)
+    try:
+        response = client.post(
+            "/api/v1/film/tasks/video/attempts",
+            json={
+                "shot_id": "shot-1",
+                "reference_mode": "text_only",
+                "prompt": "生成多个候选视频",
+                "images": [],
+                "ratio": "9:16",
+                "attempts_count": 3,
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["code"] == 201
+    assert body["data"]["task_ids"] == ["video-attempt-1", "video-attempt-2", "video-attempt-3"]
+    assert db.committed is True
+    assert len(db.added) == 3
+    assert {item.relation_type for item in db.added} == {"video_attempt"}
+    assert [args["attempt_index"] for args in _FakeBatchTaskManager.created_run_args] == [1, 2, 3]
+    assert all(args["auto_apply_selected"] is False for args in _FakeBatchTaskManager.created_run_args)
 
 
 def test_create_video_generation_task_validation_error_returns_api_response(client: TestClient) -> None:
